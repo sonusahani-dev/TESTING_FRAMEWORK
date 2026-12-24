@@ -1,0 +1,85 @@
+{
+    "projectName": "my-project",
+    "version": "1.0.0",
+    "codeQuality": {
+        "eslint": {
+            "enabled": true,
+            "configPath": ".eslintrc.js",
+            "extensions": [
+                ".js",
+                ".jsx",
+                ".ts",
+                ".tsx"
+            ]
+        },
+        "pmd": {
+            "enabled": false,
+            "rulesets": [
+                "rulesets/java/quickstart.xml"
+            ]
+        },
+        "sonarqube": {
+            "enabled": false,
+            "serverUrl": "http://localhost:9000",
+            "projectKey": "my-project"
+        }
+    },
+    "security": {
+        "semgrep": {
+            "enabled": true,
+            "config": "auto",
+            "excludePatterns": [
+                "node_modules",
+                "dist",
+                "build"
+            ]
+        },
+        "dependencyCheck": {
+            "enabled": true,
+            "failOnCVSS": 7
+        },
+        "zap": {
+            "enabled": false,
+            "targetUrl": "http://localhost:3000",
+            "scanType": "baseline"
+        }
+    },
+    "testing": {
+        "playwright": {
+            "enabled": true,
+            "configPath": "playwright.config.js",
+            "browsers": [
+                "chromium"
+            ]
+        },
+        "newman": {
+            "enabled": true,
+            "collectionPath": "postman_collection.json",
+            "environmentPath": "postman_environment.json"
+        },
+        "k6": {
+            "enabled": false,
+            "scriptPath": "k6-script.js",
+            "vus": 10,
+            "duration": "30s"
+        }
+    },
+    "reporting": {
+        "outputDir": "./reports",
+        "formats": [
+            "xlsx",
+            "csv"
+        ],
+        "allure": {
+            "enabled": true,
+            "resultsDir": "./allure-results"
+        }
+    },
+    "exclude": [
+        "node_modules",
+        ".git",
+        "dist",
+        "build",
+        "coverage"
+    ]
+}

@@ -1,0 +1,145 @@
+pipeline {
+    agent any
+    
+    tools {
+        nodejs 'NodeJS-18'
+    }
+    
+    environment {
+        SEMGREP_APP_TOKEN = credentials('semgrep-token')
+        SONAR_TOKEN = credentials('sonar-token')
+    }
+    
+    stages {
+        stage('Checkout') {
+            steps {
+                checkout scm
+            }
+        }
+        
+        stage('Install Dependencies') {
+            steps {
+                sh 'npm ci'
+            }
+        }
+        
+        stage('Code Quality - ESLint') {
+            steps {
+                sh 'npx eslint . --format json --output-file reports/eslint-report.json || true'
+            }
+        }
+        
+        stage('Code Quality - SonarQube') {
+            steps {
+                withSonarQubeEnv('SonarQube') {
+                    sh '''
+                        sonar-scanner \
+                            -Dsonar.projectKey=${JOB_NAME} \
+                            -Dsonar.sources=. \
+                            -Dsonar.host.url=${SONAR_HOST_URL}
+                    '''
+                }
+            }
+        }
+        
+        stage('Security - Semgrep SAST') {
+            steps {
+                sh '''
+                    semgrep scan \
+                        --config=auto \
+                        --json \
+                        --output reports/semgrep-report.json \
+                        . || true
+                '''
+            }
+        }
+        
+        stage('Security - Dependency Check') {
+            steps {
+                sh '''
+                    dependency-check \
+                        --scan . \
+                        --format JSON \
+                        --out reports/dependency-check-report.json || true
+                '''
+            }
+        }
+        
+        stage('Unit Tests') {
+            steps {
+                sh 'npm test -- --reporter json --outputFile reports/unit-test-report.json || true'
+            }
+        }
+        
+        stage('UI Tests - Playwright') {
+            steps {
+                sh '''
+                    npx playwright install --with-deps
+                    npx playwright test --reporter=json > reports/playwright-report.json || true
+                '''
+            }
+        }
+        
+        stage('API Tests - Newman') {
+            when {
+                expression { 
+                    return fileExists('postman_collection.json')
+                }
+            }
+            steps {
+                sh '''
+                    newman run postman_collection.json \
+                        --reporters json \
+                        --reporter-json-export reports/newman-report.json || true
+                '''
+            }
+        }
+        
+        stage('Load Tests - k6') {
+            when {
+                expression { 
+                    return fileExists('k6-script.js')
+                }
+            }
+            steps {
+                sh '''
+                    k6 run \
+                        --out json=reports/k6-report.json \
+                        k6-script.js || true
+                '''
+            }
+        }
+        
+        stage('Generate Allure Report') {
+            steps {
+                allure includeProperties: false, results: [[path: 'allure-results']]
+            }
+        }
+        
+        stage('Aggregate Reports') {
+            steps {
+                sh 'node scripts/aggregate-reports.js'
+            }
+        }
+    }
+    
+    post {
+        always {
+            archiveArtifacts artifacts: 'reports/**/*', fingerprint: true
+            publishHTML([
+                allowMissing: true,
+                reportDir: 'reports',
+                reportFiles: 'aegis-report.html',
+                reportName: 'Aegis Test Report'
+            ])
+        }
+        
+        success {
+            echo 'All tests passed!'
+        }
+        
+        failure {
+            echo 'Some tests failed. Check the reports for details.'
+        }
+    }
+}

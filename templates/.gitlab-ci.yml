@@ -1,0 +1,205 @@
+stages:
+  - quality
+  - security
+  - test
+  - report
+
+variables:
+  NODE_VERSION: "18"
+  REPORTS_DIR: "reports"
+
+default:
+  image: node:${NODE_VERSION}
+  before_script:
+    - npm ci
+    - mkdir -p ${REPORTS_DIR}
+
+# =============================================================================
+# CODE QUALITY
+# =============================================================================
+
+eslint:
+  stage: quality
+  script:
+    - npx eslint . --format json --output-file ${REPORTS_DIR}/eslint-report.json || true
+  artifacts:
+    paths:
+      - ${REPORTS_DIR}/eslint-report.json
+    expire_in: 1 week
+  allow_failure: true
+
+sonarqube:
+  stage: quality
+  image: 
+    name: sonarsource/sonar-scanner-cli:latest
+    entrypoint: [""]
+  variables:
+    SONAR_USER_HOME: "${CI_PROJECT_DIR}/.sonar"
+    GIT_DEPTH: "0"
+  script:
+    - sonar-scanner
+      -Dsonar.projectKey=${CI_PROJECT_NAME}
+      -Dsonar.sources=.
+      -Dsonar.host.url=${SONAR_HOST_URL}
+      -Dsonar.login=${SONAR_TOKEN}
+  allow_failure: true
+
+pmd:
+  stage: quality
+  image: pmd/pmd:latest
+  script:
+    - pmd check -d . -R rulesets/java/quickstart.xml -f json > ${REPORTS_DIR}/pmd-report.json || true
+  artifacts:
+    paths:
+      - ${REPORTS_DIR}/pmd-report.json
+    expire_in: 1 week
+  allow_failure: true
+
+# =============================================================================
+# SECURITY SCANNING
+# =============================================================================
+
+semgrep:
+  stage: security
+  image: returntocorp/semgrep
+  script:
+    - semgrep scan --config=auto --json --output ${REPORTS_DIR}/semgrep-report.json . || true
+  artifacts:
+    paths:
+      - ${REPORTS_DIR}/semgrep-report.json
+    expire_in: 1 week
+  allow_failure: true
+
+dependency-check:
+  stage: security
+  image: owasp/dependency-check:latest
+  script:
+    - /usr/share/dependency-check/bin/dependency-check.sh
+      --scan .
+      --format JSON
+      --out ${REPORTS_DIR}/dependency-check-report.json
+      --enableExperimental || true
+  artifacts:
+    paths:
+      - ${REPORTS_DIR}/dependency-check-report.json
+    expire_in: 1 week
+  allow_failure: true
+
+zap-baseline:
+  stage: security
+  image: owasp/zap2docker-stable
+  variables:
+    TARGET_URL: ${ZAP_TARGET_URL}
+  script:
+    - zap-baseline.py -t ${TARGET_URL} -J ${REPORTS_DIR}/zap-report.json || true
+  artifacts:
+    paths:
+      - ${REPORTS_DIR}/zap-report.json
+    expire_in: 1 week
+  rules:
+    - if: $ZAP_TARGET_URL
+  allow_failure: true
+
+# =============================================================================
+# TESTING
+# =============================================================================
+
+unit-tests:
+  stage: test
+  script:
+    - npm test -- --reporter json --outputFile=${REPORTS_DIR}/unit-test-report.json || true
+  artifacts:
+    paths:
+      - ${REPORTS_DIR}/unit-test-report.json
+    expire_in: 1 week
+  allow_failure: true
+
+playwright:
+  stage: test
+  image: mcr.microsoft.com/playwright:v1.40.0-jammy
+  script:
+    - npx playwright install --with-deps
+    - npx playwright test --reporter=json > ${REPORTS_DIR}/playwright-report.json || true
+  artifacts:
+    paths:
+      - ${REPORTS_DIR}/playwright-report.json
+      - playwright-report/
+    expire_in: 1 week
+  allow_failure: true
+
+newman:
+  stage: test
+  script:
+    - npm install -g newman
+    - |
+      if [ -f "postman_collection.json" ]; then
+        newman run postman_collection.json \
+          --reporters json \
+          --reporter-json-export ${REPORTS_DIR}/newman-report.json || true
+      fi
+  artifacts:
+    paths:
+      - ${REPORTS_DIR}/newman-report.json
+    expire_in: 1 week
+  allow_failure: true
+
+k6-load-test:
+  stage: test
+  image: 
+    name: grafana/k6:latest
+    entrypoint: [""]
+  script:
+    - |
+      if [ -f "k6-script.js" ]; then
+        k6 run --out json=${REPORTS_DIR}/k6-report.json k6-script.js || true
+      fi
+  artifacts:
+    paths:
+      - ${REPORTS_DIR}/k6-report.json
+    expire_in: 1 week
+  allow_failure: true
+
+# =============================================================================
+# REPORTING
+# =============================================================================
+
+aggregate-reports:
+  stage: report
+  script:
+    - node scripts/aggregate-reports.js
+  artifacts:
+    paths:
+      - ${REPORTS_DIR}/aegis-report.xlsx
+      - ${REPORTS_DIR}/aegis-report.csv
+    expire_in: 1 month
+  dependencies:
+    - eslint
+    - semgrep
+    - dependency-check
+    - unit-tests
+    - playwright
+    - newman
+    - k6-load-test
+
+allure-report:
+  stage: report
+  image: frankescobar/allure-docker-service
+  script:
+    - allure generate allure-results --clean -o allure-report
+  artifacts:
+    paths:
+      - allure-report/
+    expire_in: 1 month
+  allow_failure: true
+
+pages:
+  stage: report
+  script:
+    - mkdir -p public
+    - cp -r allure-report/* public/ || true
+    - cp ${REPORTS_DIR}/aegis-report.* public/ || true
+  artifacts:
+    paths:
+      - public
+  only:
+    - main
